@@ -25,10 +25,11 @@ export async function GET(request: Request) {
     const bucket = parseBucket(url.searchParams.get("bucket"));
     const limit = Number(url.searchParams.get("limit") ?? "20");
     const offset = Number(url.searchParams.get("offset") ?? "0");
+    const search = url.searchParams.get("search")?.trim() ?? "";
 
     const [summary, list] = await Promise.all([
         getSrsDashboardSummary(userId),
-        getSrsDashboardTerms(userId, { bucket, limit, offset }),
+        getSrsDashboardTerms(userId, { bucket, search, limit, offset }),
     ]);
 
     return NextResponse.json({

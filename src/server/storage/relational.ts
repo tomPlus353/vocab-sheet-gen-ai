@@ -365,16 +365,22 @@ export async function getSrsDashboardTermCount(
     userId: string,
     bucket?: SrsDashboardBucket,
     now: Date = new Date(),
+    search?: string,
 ): Promise<number> {
     const bucketFilter = bucket
         ? Prisma.sql`AND ${buildSrsBucketFilter(bucket, now)}`
+        : Prisma.empty;
+    const searchFilter = search?.trim()
+        ? Prisma.sql`AND (t.japanese ILIKE ${`%${search.trim()}%`} OR t.kana ILIKE ${`%${search.trim()}%`} OR t."englishDefinition" ILIKE ${`%${search.trim()}%`})`
         : Prisma.empty;
 
     const [row] = await db.$queryRaw<Array<{ totalTracked: bigint | number | string }>>(Prisma.sql`
         SELECT COUNT(*) AS "totalTracked"
         FROM "UserTermSrsState" s
+        INNER JOIN "Term" t ON t.id = s."termId"
         WHERE s."userId" = ${userId}
         ${bucketFilter}
+        ${searchFilter}
     `);
 
     return toCountNumber(row?.totalTracked);
@@ -387,6 +393,7 @@ export async function getSrsDashboardTerms(
         limit?: number;
         offset?: number;
         now?: Date;
+        search?: string;
     },
 ): Promise<{ rows: SrsDashboardTermRow[]; total: number }> {
     const now = options?.now ?? new Date();
@@ -394,6 +401,10 @@ export async function getSrsDashboardTerms(
     const offset = Math.max(0, options?.offset ?? 0);
     const bucketFilter = options?.bucket
         ? Prisma.sql`AND ${buildSrsBucketFilter(options.bucket, now)}`
+        : Prisma.empty;
+    const search = options?.search?.trim();
+    const searchFilter = search
+        ? Prisma.sql`AND (t.japanese ILIKE ${`%${search}%`} OR t.kana ILIKE ${`%${search}%`} OR t."englishDefinition" ILIKE ${`%${search}%`})`
         : Prisma.empty;
 
     const [rows, totalRows] = await Promise.all([
@@ -432,11 +443,12 @@ export async function getSrsDashboardTerms(
             INNER JOIN "Term" t ON t.id = s."termId"
             WHERE s."userId" = ${userId}
             ${bucketFilter}
+            ${searchFilter}
             ORDER BY s."due" ASC
             LIMIT ${limit}
             OFFSET ${offset}
         `),
-        getSrsDashboardTermCount(userId, options?.bucket, now),
+        getSrsDashboardTermCount(userId, options?.bucket, now, search),
     ]);
 
     return {
@@ -576,5 +588,68 @@ export async function deleteUserTermEverywhere(
         await tx.userTermState.deleteMany({ where: { userId, termId } });
         await tx.userFavoriteTerm.deleteMany({ where: { userId, termId } });
         await tx.userHistoryEntryTerm.deleteMany({ where: { userId, termId } });
+    });
+}
+
+export async function updateUserDashboardTerm(
+    userId: string,
+    original: { japanese: string; kana: string; englishDefinition: string },
+    updated: { japanese: string; kana: string; englishDefinition: string },
+): Promise<void> {
+    const [source, target] = await Promise.all([
+        db.term.findUnique({
+            where: { japanese_kana_englishDefinition: original },
+            select: { id: true, exampleSentences: true, type: true },
+        }),
+        db.term.findUnique({
+            where: { japanese_kana_englishDefinition: updated },
+            select: { id: true },
+        }),
+    ]);
+    if (!source) throw new Error("Term not found");
+
+    const ownedState = await db.userTermSrsState.findUnique({
+        where: { userId_termId: { userId, termId: source.id } },
+    });
+    if (!ownedState) throw new Error("Term is not in this user's dashboard");
+
+    const targetId = target?.id ?? (await db.term.create({
+        data: {
+            ...updated,
+            exampleSentences: source.exampleSentences ?? undefined,
+            type: source.type ?? undefined,
+        },
+        select: { id: true },
+    })).id;
+
+    await db.$transaction(async (tx) => {
+        if (targetId !== source.id) {
+            await tx.userTermSrsState.upsert({
+                where: { userId_termId: { userId, termId: targetId } },
+                create: {
+                    userId,
+                    termId: targetId,
+                    due: ownedState.due,
+                    stability: ownedState.stability,
+                    difficulty: ownedState.difficulty,
+                    repetitions: ownedState.repetitions,
+                    lapses: ownedState.lapses,
+                    state: ownedState.state,
+                    lastReview: ownedState.lastReview,
+                    scheduledDays: ownedState.scheduledDays,
+                    learningSteps: ownedState.learningSteps,
+                    retrievability: ownedState.retrievability,
+                    lastRating: ownedState.lastRating,
+                    nextPromptType: ownedState.nextPromptType,
+                },
+                update: {},
+            });
+            await tx.userTermSrsState.delete({
+                where: { userId_termId: { userId, termId: source.id } },
+            });
+            await tx.userTermState.updateMany({ where: { userId, termId: source.id }, data: { termId: targetId } });
+            await tx.userFavoriteTerm.updateMany({ where: { userId, termId: source.id }, data: { termId: targetId } });
+            await tx.userHistoryEntryTerm.updateMany({ where: { userId, termId: source.id }, data: { termId: targetId } });
+        }
     });
 }

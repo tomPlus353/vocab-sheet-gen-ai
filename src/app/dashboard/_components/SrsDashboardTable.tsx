@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Trash2 } from "lucide-react";
+import { Check, Pencil, Trash2, X } from "lucide-react";
 
 import type { SrsDashboardTermRow } from "@/lib/types/srs";
 import { removeTermFromLocalStorage } from "@/lib/term-deletion";
@@ -9,6 +9,7 @@ import { getSrsPromptLabel } from "@/lib/srs-prompt";
 
 type SrsDashboardTableProps = {
     bucket?: "overdue" | "due_today" | "upcoming";
+    search?: string;
     initialRows: SrsDashboardTermRow[];
     initialPage: number;
     totalTerms: number;
@@ -16,6 +17,7 @@ type SrsDashboardTableProps = {
 };
 
 const PAGE_SIZE = 20;
+type EditableField = "japanese" | "kana" | "englishDefinition";
 
 function formatDate(value: string | undefined): string {
     if (!value) return "-";
@@ -26,6 +28,7 @@ function formatDate(value: string | undefined): string {
 
 export function SrsDashboardTable({
     bucket,
+    search,
     initialRows,
     initialPage,
     totalTerms: initialTotalTerms,
@@ -37,6 +40,9 @@ export function SrsDashboardTable({
     const [totalPages, setTotalPages] = React.useState<number>(initialTotalPages);
     const [totalTerms, setTotalTerms] = React.useState<number>(initialTotalTerms);
     const [isLoadingPage, setIsLoadingPage] = React.useState(false);
+    const [editingCell, setEditingCell] = React.useState<{ key: string; field: EditableField } | null>(null);
+    const [editValue, setEditValue] = React.useState("");
+    const [isSavingEdit, setIsSavingEdit] = React.useState(false);
 
     React.useEffect(() => {
         setRows(initialRows);
@@ -58,6 +64,7 @@ export function SrsDashboardTable({
             if (bucket) {
                 params.set("bucket", bucket);
             }
+            if (search) params.set("search", search);
 
             const response = await fetch(`/api/srs/dashboard?${params.toString()}`);
             const json = (await response.json()) as {
@@ -126,6 +133,54 @@ export function SrsDashboardTable({
         }
     }
 
+    async function saveCellEdit(row: SrsDashboardTermRow, field: EditableField) {
+        const nextValue = editValue.trim();
+        if (!nextValue) {
+            window.alert("This field cannot be empty.");
+            return;
+        }
+        const fieldMap = {
+            japanese: "japanese",
+            kana: "kana",
+            englishDefinition: "englishDefinition",
+        } as const;
+        const updated = { ...row, [fieldMap[field]]: nextValue };
+        setIsSavingEdit(true);
+        try {
+            const response = await fetch("/api/srs/term/update", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    original: {
+                        japanese: row.japanese,
+                        kana: row.kana,
+                        englishDefinition: row.englishDefinition,
+                    },
+                    updated: {
+                        japanese: updated.japanese,
+                        kana: updated.kana,
+                        englishDefinition: updated.englishDefinition,
+                    },
+                }),
+            });
+            const json = (await response.json()) as { error?: string };
+            if (!response.ok) throw new Error(json.error ?? "Could not update term");
+            setRows((current) => current.map((item) => item === row ? updated : item));
+            setEditingCell(null);
+        } catch (error) {
+            console.error("Failed to update dashboard term", error);
+            window.alert(error instanceof Error ? error.message : "Could not update term. Please try again.");
+        } finally {
+            setIsSavingEdit(false);
+        }
+    }
+
+    function beginCellEdit(row: SrsDashboardTermRow, field: EditableField) {
+        const key = `${row.japanese}\u0000${row.kana}\u0000${row.englishDefinition}`;
+        setEditingCell({ key, field });
+        setEditValue(row[field]);
+    }
+
     if (rows.length === 0) {
         return (
             <div className="p-6 text-center text-slate-300">
@@ -183,9 +238,9 @@ export function SrsDashboardTable({
                                     key={rowKey}
                                     className="border-t border-slate-800 text-slate-100"
                                 >
-                                    <td className="px-3 py-2 font-semibold">{row.japanese}</td>
-                                    <td className="px-3 py-2">{row.kana}</td>
-                                    <td className="px-3 py-2 text-slate-300">{row.englishDefinition}</td>
+                                    <EditableCell row={row} field="japanese" editingCell={editingCell} editValue={editValue} setEditValue={setEditValue} isSaving={isSavingEdit} beginEdit={beginCellEdit} saveEdit={saveCellEdit} cancelEdit={() => setEditingCell(null)} className="font-semibold" />
+                                    <EditableCell row={row} field="kana" editingCell={editingCell} editValue={editValue} setEditValue={setEditValue} isSaving={isSavingEdit} beginEdit={beginCellEdit} saveEdit={saveCellEdit} cancelEdit={() => setEditingCell(null)} />
+                                    <EditableCell row={row} field="englishDefinition" editingCell={editingCell} editValue={editValue} setEditValue={setEditValue} isSaving={isSavingEdit} beginEdit={beginCellEdit} saveEdit={saveCellEdit} cancelEdit={() => setEditingCell(null)} className="text-slate-300" />
                                     <td className="px-3 py-2">{getSrsPromptLabel(row.nextPromptType)}</td>
                                     <td className="px-3 py-2">{formatDate(row.due)}</td>
                                     <td className="px-3 py-2">{formatDate(row.lastReview)}</td>
@@ -246,5 +301,68 @@ function PagerButton({
         >
             {label}
         </button>
+    );
+}
+
+function EditableCell({
+    row,
+    field,
+    editingCell,
+    editValue,
+    setEditValue,
+    isSaving,
+    beginEdit,
+    saveEdit,
+    cancelEdit,
+    className = "",
+}: {
+    row: SrsDashboardTermRow;
+    field: EditableField;
+    editingCell: { key: string; field: EditableField } | null;
+    editValue: string;
+    setEditValue: (value: string) => void;
+    isSaving: boolean;
+    beginEdit: (row: SrsDashboardTermRow, field: EditableField) => void;
+    saveEdit: (row: SrsDashboardTermRow, field: EditableField) => void;
+    cancelEdit: () => void;
+    className?: string;
+}) {
+    const rowKey = `${row.japanese}\u0000${row.kana}\u0000${row.englishDefinition}`;
+    const isEditing = editingCell?.key === rowKey && editingCell.field === field;
+    const value = row[field];
+    return (
+        <td className={`px-3 py-2 ${className}`}>
+            {isEditing ? (
+                <div className="min-w-40">
+                    <input
+                        autoFocus
+                        value={editValue}
+                        onChange={(event) => setEditValue(event.target.value)}
+                        onKeyDown={(event) => {
+                            if (event.key === "Enter") saveEdit(row, field);
+                            if (event.key === "Escape") cancelEdit();
+                        }}
+                        disabled={isSaving}
+                        aria-label={`Edit ${field}`}
+                        className="w-full rounded border border-blue-400 bg-slate-950 px-2 py-1 text-slate-100 outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <div className="mt-1 flex gap-1">
+                        <button type="button" onClick={() => saveEdit(row, field)} disabled={isSaving} aria-label="Save edit" title="Save" className="rounded p-1 text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"><Check className="h-4 w-4" /></button>
+                        <button type="button" onClick={cancelEdit} disabled={isSaving} aria-label="Cancel edit" title="Cancel" className="rounded p-1 text-slate-300 hover:bg-slate-700 disabled:opacity-50"><X className="h-4 w-4" /></button>
+                    </div>
+                </div>
+            ) : (
+                <button
+                    type="button"
+                    onClick={() => beginEdit(row, field)}
+                    className="group inline-flex max-w-full items-center gap-1 text-left hover:underline hover:decoration-dotted hover:underline-offset-4"
+                    aria-label={`Edit ${field}: ${value}`}
+                    title="Click to edit"
+                >
+                    <span>{value}</span>
+                    <Pencil className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-70" aria-hidden="true" />
+                </button>
+            )}
+        </td>
     );
 }
