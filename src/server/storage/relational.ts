@@ -306,14 +306,31 @@ export async function upsertUserTermStates(
     `);
 }
 
+// Dashboard day buckets are based on the learner's calendar day in Japan.
+// Use UTC instants for these boundaries so local and hosted runtimes agree.
+const SRS_TIME_ZONE = "Asia/Tokyo";
+
+function getZonedDateParts(value: Date): { year: number; month: number; day: number } {
+    const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: SRS_TIME_ZONE,
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+    }).formatToParts(value);
+    const getPart = (type: "year" | "month" | "day") =>
+        Number(parts.find((part) => part.type === type)?.value);
+
+    return { year: getPart("year"), month: getPart("month"), day: getPart("day") };
+}
+
 function getStartOfDay(value: Date): Date {
-    return new Date(value.getFullYear(), value.getMonth(), value.getDate());
+    const { year, month, day } = getZonedDateParts(value);
+    // Japan has no daylight saving time, so midnight is always UTC+09:00.
+    return new Date(Date.UTC(year, month - 1, day) - 9 * 60 * 60 * 1000);
 }
 
 function getStartOfTomorrow(value: Date): Date {
-    const day = getStartOfDay(value);
-    day.setDate(day.getDate() + 1);
-    return day;
+    return new Date(getStartOfDay(value).getTime() + 24 * 60 * 60 * 1000);
 }
 
 export async function getSrsDashboardSummary(
