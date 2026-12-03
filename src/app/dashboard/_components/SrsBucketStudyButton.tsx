@@ -35,7 +35,9 @@ export function SrsBucketStudyButton({ bucket }: Props) {
                 confirmLabel="Continue to Gravity"
                 onOpenChange={setIsConfirmOpen}
                 onConfirm={() =>
-                    router.push(`/gravity?srsMode=1&srsBucket=${bucket}`)
+                    router.push(
+                        `/gravity?srsMode=1&srsBucket=${bucket}&limit=20`,
+                    )
                 }
             />
         </>

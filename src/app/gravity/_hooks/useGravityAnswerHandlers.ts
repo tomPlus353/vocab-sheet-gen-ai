@@ -185,7 +185,7 @@ export function useGravityAnswerHandlers({
             toast({
                 title: "Correct",
                 description: toastDescription,
-                duration: 800,
+                duration: 1600,
                 variant: "success",
             });
         },
@@ -261,7 +261,7 @@ export function useGravityAnswerHandlers({
             toast({
                 title: "Incorrect",
                 description: "Try again.",
-                duration: 800,
+                duration: 1600,
                 variant: "destructive",
             });
         },
